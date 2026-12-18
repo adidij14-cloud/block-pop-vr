@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>פופ בעיר הקוביות</title>
+<meta name="claude:search" content="A light WebXR arcade game for Meta Quest 3 and other VR headsets: stand in a blocky night-time town square and punch rising cube balloons with your controllers before time runs out. Gold balloons give bonus points and black bombs take points away. Also playable on a computer by clicking. Similar to balloon-pop and fruit-slicing VR party games.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1d0f3d;--ink:#fff;--pink:#ff4fa3;--mint:#4ff0c4;--sun:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#panel{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:linear-gradient(180deg,rgba(29,15,61,.25),rgba(29,15,61,.85))}
+#panel[hidden]{display:none}
+.card{max-width:520px;width:100%;text-align:center}
+h1{font-weight:800;font-size:clamp(36px,8vw,56px);line-height:1.05;margin:0 0 10px;color:var(--sun);text-shadow:0 4px 0 #8a2b7a}
+.card p{margin:0 auto 22px;max-width:44ch;font-size:17px}
+.row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+button{font:800 18px Rubik,system-ui,sans-serif;min-height:52px;padding:0 26px;border:0;border-radius:14px;cursor:pointer;color:#1d0f3d;background:var(--mint);box-shadow:0 5px 0 #1b8f72}
+button.vr{background:var(--pink);color:#fff;box-shadow:0 5px 0 #9b1f5c}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+button:active:not(:disabled){transform:translateY(3px);box-shadow:0 2px 0 #0004}
+#status{margin-top:18px;font-size:15px;opacity:.9;min-height:1.5em}
+.legend{display:flex;gap:18px;justify-content:center;flex-wrap:wrap;margin-top:20px;font-size:15px}
+.legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;margin-inline-end:6px;vertical-align:-2px;background:var(--c)}
+#menuBtn{position:fixed;top:12px;inset-inline-start:12px;min-height:44px;padding:0 16px;font-size:15px}
+#menuBtn[hidden]{display:none}
+#hint{position:fixed;bottom:12px;inset-inline:0;text-align:center;font-size:14px;opacity:.8;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="panel">
+  <div class="card">
+    <h1>פופ בעיר הקוביות</h1>
+    <p>בלונים מרובעים עולים מסביבך בכיכר העיר. תנו להם אגרוף עם השלטים לפני שהם בורחים לשמיים. יש לכם 60 שניות.</p>
+    <div class="row">
+      <button class="vr" id="vrBtn" disabled>כניסה ל-VR</button>
+      <button id="deskBtn">לשחק במחשב</button>
+    </div>
+    <div class="legend">
+      <span style="--c:#ff4fa3">בלון רגיל +1</span>
+      <span style="--c:#ffd84a">בלון זהב +5</span>
+      <span style="--c:#222">פצצה ‎-3</span>
+    </div>
+    <div id="status">בודק אם יש משקפת VR…</div>
+  </div>
+</div>
+<button id="menuBtn" hidden>תפריט</button>
+<div id="hint" hidden>לחיצה מפוצצת בלון · גרירה מסובבת את המבט</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const stage=$('stage'),panel=$('panel'),statusEl=$('status'),vrBtn=$('vrBtn'),deskBtn=$('deskBtn'),menuBtn=$('menuBtn'),hint=$('hint');
+const GAME_TIME=60;
+let best=0;try{best=+localStorage.getItem('blockpop-best')||0}catch(e){}
+
+/* ---------- renderer & scene ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.xr.enabled=true;
+renderer.xr.setReferenceSpaceType('local-floor');
+stage.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0x2a1650,12,38);
+const camera=new THREE.PerspectiveCamera(70,1,0.05,200);
+camera.rotation.order='YXZ';
+camera.position.set(0,1.6,0);
+scene.add(camera);
+
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;if(renderer.xr.isPresenting)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+const ro=new ResizeObserver(resize);ro.observe(stage);resize();
+
+scene.add(new THREE.HemisphereLight(0xb9a6ff,0x2b1a3a,0.85));
+const moon=new THREE.DirectionalLight(0xdfe4ff,0.6);moon.position.set(-6,12,4);scene.add(moon);
+
+/* sky */
+const sky=new THREE.Mesh(new THREE.SphereGeometry(100,24,16),new THREE.ShaderMaterial({side:THREE.BackSide,fog:false,depthWrite:false,
+  vertexShader:'varying float h;void main(){h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'varying float h;void main(){vec3 a=vec3(.62,.25,.55),b=vec3(.16,.07,.33),c=vec3(.05,.02,.14);vec3 col=h<.15?mix(a,b,smoothstep(-.05,.15,h)):mix(b,c,smoothstep(.15,.7,h));gl_FragColor=vec4(col,1.);}'}));
+scene.add(sky);
+{const n=700,p=new Float32Array(n*3);for(let i=0;i<n;i++){const t=Math.random()*Math.PI*2,u=0.12+Math.random()*0.88,r=90;const s=Math.sqrt(1-u*u);p[i*3]=Math.cos(t)*s*r;p[i*3+1]=u*r;p[i*3+2]=Math.sin(t)*s*r}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));
+ scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:0.45,fog:false,transparent:true,opacity:.85})));}
+const moonBall=new THREE.Mesh(new THREE.BoxGeometry(5,5,5),new THREE.MeshBasicMaterial({color:0xfff2c4,fog:false}));
+moonBall.position.set(-30,40,-60);moonBall.rotation.set(.4,.6,.2);scene.add(moonBall);
+
+/* ground */
+const ground=new THREE.Mesh(new THREE.CircleGeometry(45,48),new THREE.MeshLambertMaterial({color:0x3b2a5e}));
+ground.rotation.x=-Math.PI/2;scene.add(ground);
+{const tileMat=new THREE.MeshLambertMaterial({color:0x4b3873}),tg=new THREE.BoxGeometry(0.95,0.02,0.95);
+ for(let x=-6;x<=6;x++)for(let z=-6;z<=6;z++){if(x*x+z*z>38||(x+z)%2)continue;const t=new THREE.Mesh(tg,tileMat);t.position.set(x,0.005,z);scene.add(t)}}
+const ring=new THREE.Mesh(new THREE.RingGeometry(0.55,0.62,40),new THREE.MeshBasicMaterial({color:0x4ff0c4}));
+ring.rotation.x=-Math.PI/2;ring.position.y=0.02;scene.add(ring);
+
+/* town houses */
+const houseCols=[0xf2a6c9,0x9fd8f2,0xf7d37a,0xb7e59a,0xc7b0f5,0xf5a98a,0x8fe3d0];
+const winMat=new THREE.MeshBasicMaterial({color:0xffd86b}),darkWin=new THREE.MeshBasicMaterial({color:0x2b2147});
+const winG=new THREE.PlaneGeometry(0.6,0.7),doorMat=new THREE.MeshLambertMaterial({color:0x5a3a2a});
+for(let i=0;i<14;i++){
+  const a=i/14*Math.PI*2+0.1,r=13+Math.random()*3;
+  const w=3+Math.random()*2,h=3+Math.random()*4,d=3+Math.random();
+  const house=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:houseCols[i%houseCols.length]}));
+  body.position.y=h/2;house.add(body);
+  const roof=new THREE.Mesh(new THREE.ConeGeometry(Math.max(w,d)*0.75,1.6,4),new THREE.MeshLambertMaterial({color:0x6b2f5a}));
+  roof.rotation.y=Math.PI/4;roof.position.y=h+0.8;house.add(roof);
+  for(let fy=1.6;fy<h-0.4;fy+=1.3)for(let fx=-w/2+0.8;fx<w/2-0.5;fx+=1.1){
+    const win=new THREE.Mesh(winG,Math.random()<.7?winMat:darkWin);win.position.set(fx,fy,d/2+0.01);house.add(win)}
+  const door=new THREE.Mesh(new THREE.PlaneGeometry(0.8,1.4),doorMat);door.position.set(0,0.7,d/2+0.02);house.add(door);
+  house.position.set(Math.sin(a)*r,0,Math.cos(a)*r);house.lookAt(0,0,0);scene.add(house);
+}
+/* lamp posts */
+{const poleMat=new THREE.MeshLambertMaterial({color:0x2a2240}),lampMat=new THREE.MeshBasicMaterial({color:0xfff0b0});
+ for(let i=0;i<6;i++){const a=i/6*Math.PI*2+0.5,r=6.5;
+  const pole=new THREE.Mesh(new THREE.BoxGeometry(0.12,3,0.12),poleMat);pole.position.set(Math.sin(a)*r,1.5,Math.cos(a)*r);scene.add(pole);
+  const lamp=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.4,0.4),lampMat);lamp.position.set(Math.sin(a)*r,3.1,Math.cos(a)*r);scene.add(lamp)}}
+
+/* ---------- text textures ---------- */
+function textTex(lines,w,h,opts={}){
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');
+  if(opts.bg){g.fillStyle=opts.bg;roundRect(g,8,8,w-16,h-16,40);g.fill();g.lineWidth=10;g.strokeStyle=opts.border||'#fff';g.stroke()}
+  g.textAlign='center';g.textBaseline='middle';
+  lines.forEach(l=>{g.direction=/[\u0590-\u05FF]/.test(l.t)?'rtl':'ltr';g.font=`${l.w||800} ${l.s}px Rubik, Arial, sans-serif`;if(l.stroke){g.lineWidth=l.stroke;g.strokeStyle='#4a1a52';g.strokeText(l.t,w/2,l.y)}g.fillStyle=l.c||'#fff';g.fillText(l.t,w/2,l.y)});
+  const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;return t;
+}
+function roundRect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+
+/* HUD board */
+const hudCanvasW=1024,hudCanvasH=420;
+const hud=new THREE.Mesh(new THREE.PlaneGeometry(1.4,0.575),new THREE.MeshBasicMaterial({transparent:true,fog:false}));
+scene.add(hud);
+let hudKey='';
+function drawHud(){
+  let lines,key;
+  if(state==='menu'){key='m'+best;lines=[{t:'פופ בעיר הקוביות',s:92,y:110,c:'#ffd84a',stroke:14},{t:'תנו אגרוף לקובייה הוורודה כדי להתחיל',s:46,y:225,w:500},{t:`שיא: ${best}`,s:52,y:320,c:'#4ff0c4'}]}
+  else if(state==='play'){const tl=Math.ceil(timeLeft);key=`p${score}|${tl}|${combo}`;lines=[{t:`${score}`,s:170,y:170,c:'#fff',stroke:18},{t:`⏱ ${tl}`,s:70,y:320,c:tl<=10?'#ff6b8b':'#4ff0c4'}];if(combo>=5)lines.push({t:`רצף ${combo}!`,s:50,y:385,c:'#ffd84a'})}
+  else{key='e'+score+best+newBest;lines=[{t:'נגמר הזמן!',s:80,y:95,c:'#ffd84a',stroke:12},{t:`${score} נקודות`,s:110,y:210,stroke:14},{t:newBest?'שיא חדש! 🎉':`שיא: ${best}`,s:52,y:310,c:'#4ff0c4'},{t:'אגרוף לקובייה = עוד סיבוב',s:40,y:375,w:500}]}
+  if(key===hudKey)return;hudKey=key;
+  if(hud.material.map)hud.material.map.dispose();
+  hud.material.map=textTex(lines,hudCanvasW,hudCanvasH,{bg:'rgba(40,18,80,0.82)',border:'#ff4fa3'});hud.material.needsUpdate=true;
+}
+
+/* start block */
+const startFace=textTex([{t:'התחל',s:120,y:128,stroke:14}],256,256,{bg:'#ff4fa3',border:'#fff'});
+const startMat=new THREE.MeshLambertMaterial({color:0xff4fa3,emissive:0x5a0f35});
+const startBlock=new THREE.Mesh(new THREE.BoxGeometry(0.34,0.34,0.34),[startMat,startMat,startMat,startMat,new THREE.MeshBasicMaterial({map:startFace}),startMat]);
+scene.add(startBlock);
+
+/* ---------- balloons ---------- */
+const COLORS=[0xff4fa3,0x4ff0c4,0x6aa8ff,0xff8a3d,0xb07cff,0x8ef05a];
+const balloonGeo=new THREE.BoxGeometry(0.24,0.28,0.24);
+const knotGeo=new THREE.BoxGeometry(0.05,0.04,0.05);
+const stringGeo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,-0.16,0),new THREE.Vector3(0.02,-0.33,0),new THREE.Vector3(-0.01,-0.5,0)]);
+const stringMat=new THREE.LineBasicMaterial({color:0xeeeeee});
+const matCache={};
+function matFor(type,col){const k=type+col;if(!matCache[k]){
+  matCache[k]=type==='gold'?new THREE.MeshLambertMaterial({color:0xffd84a,emissive:0x8a6200}):
+             type==='bomb'?new THREE.MeshLambertMaterial({color:0x1a1a22,emissive:0x110000}):
+             new THREE.MeshLambertMaterial({color:col,emissive:new THREE.Color(col).multiplyScalar(0.18)})}return matCache[k]}
+const bombStripe=new THREE.MeshBasicMaterial({color:0xff2a2a});
+const balloons=[];
+function spawnBalloon(){
+  const r=Math.random(),elapsed=GAME_TIME-timeLeft;
+  const type=r<0.06?'gold':(elapsed>8&&r<0.17)?'bomb':'normal';
+  const col=COLORS[Math.floor(Math.random()*COLORS.length)];
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(balloonGeo,matFor(type,col));g.add(body);
+  if(type==='bomb'){const s=new THREE.Mesh(new THREE.BoxGeometry(0.25,0.05,0.25),bombStripe);g.add(s);const f=new THREE.Mesh(new THREE.BoxGeometry(0.03,0.08,0.03),bombStripe);f.position.y=0.18;g.add(f)}
+  const knot=new THREE.Mesh(knotGeo,body.material);knot.position.y=-0.16;g.add(knot);
+  g.add(new THREE.Line(stringGeo,stringMat));
+  const xr=mode==='xr';
+  const a=(Math.random()-0.5)*Math.PI*(xr?1.1:0.7),dist=xr?0.42+Math.random()*0.4:1.3+Math.random()*0.9;
+  g.position.set(Math.sin(a)*dist,xr?0.35:0.6,-Math.cos(a)*dist);
+  g.rotation.y=Math.random()*Math.PI;
+  g.userData={type,col,vy:0.26+Math.random()*0.16+elapsed*0.004,phase:Math.random()*6,spin:(Math.random()-0.5)*1.2,bx:g.position.x};
+  scene.add(g);balloons.push(g);
+}
+function removeBalloon(i){const b=balloons[i];scene.remove(b);balloons.splice(i,1)}
+
+/* particles & popups */
+const parts=[],partGeo=new THREE.BoxGeometry(0.035,0.035,0.035);
+function burst(pos,mat,n=14){for(let i=0;i<n;i++){if(parts.length>180)break;const m=new THREE.Mesh(partGeo,mat);m.position.copy(pos);
+  m.userData={v:new THREE.Vector3((Math.random()-0.5)*2.4,Math.random()*2+0.3,(Math.random()-0.5)*2.4),life:0.7};scene.add(m);parts.push(m)}}
+const popTex={};
+function popText(pos,label,color){const k=label;if(!popTex[k])popTex[k]=textTex([{t:label,s:150,y:128,c:color,stroke:16}],256,256);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:popTex[k],transparent:true,fog:false,depthTest:false}));
+  s.scale.setScalar(mode==='xr'?0.18:0.3);s.position.copy(pos);s.userData={life:0.9};scene.add(s);parts.push(s)}
+
+/* ---------- audio ---------- */
+let ac=null;
+function initAudio(){try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){ac=null}}
+function tone(f1,f2,dur,type='triangle',vol=0.25,delay=0){if(!ac)return;const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+0.02)}
+function noise(dur,vol=0.3,freq=1800){if(!ac)return;const len=Math.floor(ac.sampleRate*dur),buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+  s.buffer=buf;f.type='bandpass';f.frequency.value=freq;g.gain.value=vol;s.connect(f).connect(g).connect(ac.destination);s.start()}
+const sfx={
+  pop(c){noise(0.09,0.35,1500+c*60);tone(500+c*40,1100+c*60,0.09)},
+  gold(){[660,880,1320].forEach((f,i)=>tone(f,f*1.02,0.14,'square',0.12,i*0.07));noise(0.1,0.3,2500)},
+  bomb(){tone(160,40,0.4,'sawtooth',0.3);noise(0.35,0.5,300)},
+  tick(){tone(1200,1200,0.05,'square',0.08)},
+  start(){[440,550,660,880].forEach((f,i)=>tone(f,f,0.1,'triangle',0.18,i*0.08))},
+  end(){[523,659,784,1046].forEach((f,i)=>tone(f,f,0.35,'triangle',0.16,i*0.12))}
+};
+
+/* ---------- controllers (VR) ---------- */
+const hitters=[];
+const gloveCols=[0xff4fa3,0x4ff0c4];
+for(let i=0;i<2;i++){
+  const ctrl=renderer.xr.getController(i);
+  const grip=renderer.xr.getControllerGrip(i);
+  const glove=new THREE.Group();
+  const fist=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.08,0.11),new THREE.MeshLambertMaterial({color:gloveCols[i],emissive:new THREE.Color(gloveCols[i]).multiplyScalar(0.3)}));
+  fist.position.z=-0.03;glove.add(fist);
+  const cuff=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.06,0.05),new THREE.MeshLambertMaterial({color:0xffffff}));cuff.position.z=0.05;glove.add(cuff);
+  grip.add(glove);
+  const tip=new THREE.Object3D();tip.position.z=-0.04;grip.add(tip);
+  ctrl.addEventListener('connected',e=>{grip.userData.src=e.data});
+  ctrl.addEventListener('disconnected',()=>{grip.userData.src=null});
+  scene.add(ctrl);scene.add(grip);
+  hitters.push({grip,tip,prev:new THREE.Vector3(),speed:0});
+}
+function buzz(h,amp,ms){const a=h.grip.userData.src?.gamepad?.hapticActuators?.[0];if(a)try{a.pulse(amp,ms)}catch(e){}}
+
+/* ---------- game state ---------- */
+let mode='desk',state='menu',score=0,timeLeft=GAME_TIME,spawnT=0,combo=0,lastPop=0,newBest=false,endAt=-9,lastTick=0;
+function placeForMode(){
+  if(mode==='xr'){hud.position.set(0,2.05,-1.5);hud.rotation.set(0.25,0,0);hud.scale.setScalar(1);startBlock.position.set(0,1.15,-0.5)}
+  else{hud.position.set(0,2.2,-2.6);hud.rotation.set(0.15,0,0);hud.scale.setScalar(1.25);startBlock.position.set(0,1.35,-1.4)}
+}
+function startGame(){
+  state='play';score=0;timeLeft=GAME_TIME;spawnT=0;combo=0;newBest=false;lastTick=0;
+  while(balloons.length)removeBalloon(0);
+  startBlock.visible=false;sfx.start();
+}
+function endGame(now){
+  state='end';endAt=now;startBlock.visible=true;
+  if(score>best){best=score;newBest=true;try{localStorage.setItem('blockpop-best',best)}catch(e){}}
+  for(let i=balloons.length-1;i>=0;i--){burst(balloons[i].position,balloons[i].children[0].material,5);removeBalloon(i)}
+  sfx.end();
+}
+function popBalloon(i,now,hitter){
+  const b=balloons[i],d=b.userData,p=b.position.clone();
+  burst(p,b.children[0].material,d.type==='normal'?14:22);
+  if(d.type==='bomb'){score=Math.max(0,score-3);combo=0;sfx.bomb();popText(p,'-3','#ff4a5a');if(hitter)buzz(hitter,1,180)}
+  else{combo=now-lastPop<1.2?combo+1:1;lastPop=now;
+    const pts=(d.type==='gold'?5:1)+(combo>=5?1:0);score+=pts;
+    d.type==='gold'?sfx.gold():sfx.pop(Math.min(combo,12));popText(p,'+'+pts,d.type==='gold'?'#ffd84a':'#ffffff');if(hitter)buzz(hitter,0.7,50)}
+  removeBalloon(i);
+}
+
+/* ---------- desktop input ---------- */
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
+let down=null,yaw=0,pitch=0;
+renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,yaw,pitch,drag:false};renderer.domElement.setPointerCapture(e.pointerId)});
+renderer.domElement.addEventListener('pointermove',e=>{if(!down||mode==='xr')return;const dx=e.clientX-down.x,dy=e.clientY-down.y;
+  if(Math.abs(dx)+Math.abs(dy)>6)down.drag=true;if(down.drag){yaw=down.yaw+dx*0.004;pitch=Math.max(-1.2,Math.min(1.2,down.pitch+dy*0.004));camera.rotation.set(pitch,yaw,0)}});
+renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const wasDrag=down.drag;down=null;if(wasDrag||mode==='xr'||!panel.hidden)return;
+  const r=renderer.domElement.getBoundingClientRect();ndc.set(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  ray.setFromCamera(ndc,camera);const now=clock.elapsedTime;
+  if(startBlock.visible&&ray.intersectObject(startBlock).length){if(now-endAt>0.8)startGame();return}
+  if(state!=='play')return;
+  const hits=ray.intersectObjects(balloons,true);
+  if(hits.length){let o=hits[0].object;while(o.parent&&!balloons.includes(o))o=o.parent;const i=balloons.indexOf(o);if(i>=0)popBalloon(i,now,null)}
+});
+
+/* ---------- loop ---------- */
+const clock=new THREE.Clock(),tmp=new THREE.Vector3();
+function loop(){
+  const dt=Math.min(clock.getDelta(),0.05),now=clock.elapsedTime;
+  /* start block bob */
+  if(startBlock.visible){startBlock.rotation.y=Math.sin(now*1.3)*0.5;startBlock.position.y=(mode==='xr'?1.15:1.35)+Math.sin(now*2)*0.03}
+  ring.material.color.setHSL(0.45+Math.sin(now)*0.05,0.85,0.6);
+
+  /* VR hit checks */
+  if(mode==='xr'){
+    for(const h of hitters){
+      h.tip.getWorldPosition(tmp);h.speed=tmp.distanceTo(h.prev)/Math.max(dt,0.001);h.prev.copy(tmp);
+      if(!h.grip.visible)continue;
+      if(startBlock.visible&&tmp.distanceTo(startBlock.position)<0.26&&now-endAt>1.5){buzz(h,0.8,80);startGame();continue}
+      if(state==='play')for(let i=balloons.length-1;i>=0;i--){if(tmp.distanceTo(balloons[i].position)<0.19){popBalloon(i,now,h);break}}
+    }
+  }
+
+  if(state==='play'){
+    timeLeft-=dt;
+    const tl=Math.ceil(timeLeft);if(tl<=5&&tl>0&&tl!==lastTick){lastTick=tl;sfx.tick()}
+    spawnT-=dt;
+    if(spawnT<=0){spawnBalloon();const prog=1-timeLeft/GAME_TIME;spawnT=0.9-prog*0.5+Math.random()*0.25;if(prog>0.5&&Math.random()<0.3)spawnBalloon()}
+    if(timeLeft<=0){timeLeft=0;endGame(now)}
+  }
+  for(let i=balloons.length-1;i>=0;i--){const b=balloons[i],d=b.userData;
+    b.position.y+=d.vy*dt;b.position.x=d.bx+Math.sin(now*1.4+d.phase)*0.05;b.rotation.y+=d.spin*dt;b.rotation.z=Math.sin(now*2+d.phase)*0.12;
+    if(b.position.y>(mode==='xr'?2.5:3.4))removeBalloon(i)}
+  for(let i=parts.length-1;i>=0;i--){const p=parts[i],u=p.userData;u.life-=dt;
+    if(p.isSprite){p.position.y+=0.5*dt;p.material.opacity=Math.max(0,u.life/0.9)}
+    else{u.v.y-=5*dt;p.position.addScaledVector(u.v,dt);p.rotation.x+=6*dt;p.rotation.y+=5*dt;p.scale.setScalar(Math.max(0.01,u.life/0.7))}
+    if(u.life<=0){scene.remove(p);if(p.isSprite)p.material.dispose();parts.splice(i,1)}}
+  drawHud();
+  renderer.render(scene,camera);
+}
+placeForMode();drawHud();
+renderer.setAnimationLoop(loop);
+
+/* ---------- UI ---------- */
+function setStatus(t){statusEl.textContent=t}
+if(navigator.xr&&navigator.xr.isSessionSupported){
+  navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
+    vrBtn.disabled=!ok;
+    setStatus(ok?'המשקפת מוכנה. לחצו "כניסה ל-VR" ואז תנו אגרוף לקובייה הוורודה.':'לא נמצאה משקפת VR כאן. אפשר לשחק במחשב, או לפתוח את הדף בדפדפן של הקווסט.');
+  }).catch(()=>setStatus('הדפדפן חוסם VR בחלון הזה. אפשר לשחק במחשב, או לפתוח את הדף בדפדפן של הקווסט.'));
+}else setStatus('בדפדפן הזה אין תמיכה ב-VR. אפשר לשחק במחשב, או לפתוח את הדף בדפדפן של הקווסט.');
+
+vrBtn.addEventListener('click',async()=>{
+  initAudio();
+  try{
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+    await renderer.xr.setSession(s);
+    mode='xr';placeForMode();panel.hidden=true;hint.hidden=true;menuBtn.hidden=true;
+    s.addEventListener('end',()=>{mode='desk';state='menu';startBlock.visible=true;while(balloons.length)removeBalloon(0);placeForMode();resize();panel.hidden=false;hudKey=''});
+  }catch(e){setStatus('לא הצלחתי להיכנס ל-VR: '+(e&&e.message||e))}
+});
+deskBtn.addEventListener('click',()=>{initAudio();mode='desk';placeForMode();panel.hidden=true;menuBtn.hidden=false;hint.hidden=false;yaw=0;pitch=0;camera.rotation.set(0,0,0)});
+menuBtn.addEventListener('click',()=>{if(state==='play'){state='menu';startBlock.visible=true;while(balloons.length)removeBalloon(0)}panel.hidden=false;menuBtn.hidden=true;hint.hidden=true});
+}
+</script>
+</body>
+</html>
