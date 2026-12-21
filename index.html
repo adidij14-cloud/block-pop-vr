@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>פופ בעיר הקוביות</title>
+<title>פופ בכיכר</title>
 <meta name="claude:search" content="A WebXR arcade game for Meta Quest 3 and other VR headsets: stand in a cobblestone town square at sunset, or in your own room with mixed-reality passthrough, and punch glossy rubber balloons with your controllers or bare hands. A soft touch pushes a balloon away and a hard punch pops it into shreds; special balloons add time, freeze everything or pop their neighbours, bombs hang under black balloons, and a giant boss balloon arrives at the end. Has difficulty levels, music, pause and settings, and also plays on a computer by clicking.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;800&display=swap" rel="stylesheet">
@@ -54,7 +54,7 @@ label.tg input{width:26px;height:26px;accent-color:var(--mint)}
 
 <div id="panel" class="over">
   <div class="card">
-    <h1>פופ בעיר הקוביות</h1>
+    <h1>פופ בכיכר</h1>
     <p>בלונים עולים מסביבך בכיכר העיר בשקיעה. נגיעה עדינה דוחפת אותם, ואגרוף חזק מפוצץ. אפשר לשחק עם השלטים או עם הידיים. בסוף מגיע בלון בוס ענק.</p>
     <div class="row">
       <button class="vr" id="vrBtn" disabled>כניסה ל-VR</button>
@@ -298,7 +298,7 @@ scene.add(hud);
 let hudKey='';
 function drawHud(){
   let lines,key;const dl=`קושי: ${D.label}`;
-  if(state==='menu'){key=`m${best}${S.diff}`;lines=[{t:'פופ בעיר הקוביות',s:88,y:105},{t:'אגרוף לכפתור "התחל" כדי לשחק',s:44,y:212,w:500,c:'#e8e2f0'},{t:`${dl} · שיא: ${best}`,s:46,y:312,c:'#ffc86b'}]}
+  if(state==='menu'){key=`m${best}${S.diff}`;lines=[{t:'פופ בכיכר',s:88,y:105},{t:'אגרוף לכפתור "התחל" כדי לשחק',s:44,y:212,w:500,c:'#e8e2f0'},{t:`${dl} · שיא: ${best}`,s:46,y:312,c:'#ffc86b'}]}
   else if(state==='play'){const tl=Math.ceil(timeLeft),slow=gt<slowUntil;
     const extra=boss&&!bossDone?`בוס: ${boss.userData.hp}`:slow?'הכול קפא!':combo>=5?`רצף ${combo}!`:'';
     key=`p${score}|${tl}|${extra}`;
